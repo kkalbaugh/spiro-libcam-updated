@@ -25,6 +25,9 @@ class Config(object):
         'coilpin_M22': 15,      # bin2 pin
         'stdby': 23,            # stby pin
         'focus': 250,	        # default focus distance
+        'zoom_roi': 1.0,        # zoom region of interest (1.0 = no zoom, 0.2 = max zoom)
+        'zoom_x': 0.5,          # zoom x center position (0.0 to 1.0)
+        'zoom_y': 0.5,          # zoom y center position (0.0 to 1.0)
         'password': '',         # an empty password will trigger password initialization for web ui
         'secret': '',           # secret key for flask sessions
         'dayshutter': 100,      # day exposure time in fractions of a second, e.g. 100 means 1/100
