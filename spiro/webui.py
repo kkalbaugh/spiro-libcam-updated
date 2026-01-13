@@ -74,16 +74,18 @@ class StreamingOutput(io.BufferedIOBase):
 
 class ZoomObject(object):
     def __init__(self):
-        self.roi = 1
-        self.x = 0.5
-        self.y = 0.5
+        self.roi = cfg.get('zoom_roi')
+        self.x = cfg.get('zoom_x')
+        self.y = cfg.get('zoom_y')
     
-    def set(self, x=None, y=None, roi=None):
+    def set(self, x=None, y=None, roi=None, save=True):
         '''convenience function for setting zoom/pan'''
         if x is not None: self.x = x
         if y is not None: self.y = y
         if roi is not None: self.roi = roi
         self.apply()
+        if save:
+            self.save()
 
     def apply(self):
         '''checks and applies zoom/pan values on camera object'''
@@ -92,6 +94,12 @@ class ZoomObject(object):
         self.x = max(min(self.x, limits[1]), limits[0])
         self.y = max(min(self.y, limits[1]), limits[0])
         camera.zoom = (self.y - self.roi/2.0, self.x - self.roi/2.0, self.roi, self.roi)
+    
+    def save(self):
+        '''saves zoom/pan values to config'''
+        cfg.set('zoom_roi', self.roi)
+        cfg.set('zoom_x', self.x)
+        cfg.set('zoom_y', self.y)
 
 
 def public_route(decorated_function):
@@ -218,7 +226,7 @@ def pan(dir, value):
 @app.route('/live/<value>')
 def switch_live(value):
     if setLive(value):
-        zoomer.set(0.5, 0.5, 1)
+        zoomer.set(0.5, 0.5, 1, save=False)
     if value == 'on':
         # camera.shutter_speed = 0
         # camera.exposure_mode = "auto"
@@ -385,7 +393,7 @@ def experiment():
                 if request.form.get('directory'): experimenter.dir = os.path.expanduser(os.path.join('~', request.form['directory'].replace('/', '-')))
                 else: experimenter.dir = os.path.expanduser('~')
                 setLive('off')
-                zoomer.set(roi=1.0)
+                zoomer.set(roi=1.0, save=False)
                 log("Starting new experiment.")
                 experimenter.next_status = 'run'
                 experimenter.status_change.set()
@@ -703,8 +711,8 @@ def set_hotspot(value):
 liveoutput = StreamingOutput()
 nightstill = io.BytesIO()
 daystill = io.BytesIO()
-zoomer = ZoomObject()
 cfg = Config()
+zoomer = ZoomObject()
 lock = Lock()
 
 experimenter = None
@@ -731,6 +739,8 @@ def start(cam, myhw):
         if cfg.get('rotated_camera'):
             camera.rotation = 90
         setLive('on')
+        # Apply saved zoom settings
+        zoomer.apply()
         #app.run(host="0.0.0.0", port=8080, debug=False)
         # use a tcp timeout of 20 seconds to improve hanging behavior in live view
         serve(app, listen="*:8080", threads=8, channel_timeout=20)
