@@ -738,7 +738,8 @@ def start(cam, myhw):
         camera.meter_mode = 'spot'
         if cfg.get('rotated_camera'):
             camera.rotation = 90
-        # Apply saved zoom settings before starting live view
+        # Apply saved focus and zoom settings before starting live view
+        hw.focusCam(cfg.get('focus'))
         zoomer.apply()
         setLive('on')
         #app.run(host="0.0.0.0", port=8080, debug=False)
