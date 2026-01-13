@@ -738,9 +738,9 @@ def start(cam, myhw):
         camera.meter_mode = 'spot'
         if cfg.get('rotated_camera'):
             camera.rotation = 90
-        setLive('on')
-        # Apply saved zoom settings
+        # Apply saved zoom settings before starting live view
         zoomer.apply()
+        setLive('on')
         #app.run(host="0.0.0.0", port=8080, debug=False)
         # use a tcp timeout of 20 seconds to improve hanging behavior in live view
         serve(app, listen="*:8080", threads=8, channel_timeout=20)
