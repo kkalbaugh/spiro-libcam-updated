@@ -1,101 +1,6 @@
 import time
 from spiro.logger import log, debug
-
-class OldCamera:
-    def __init__(self):
-        debug('Legacy camera stack detected.')
-        self.camera = PiCamera()
-        self.type = 'legacy'
-        # cam.framerate dictates longest exposure (1/cam.framerate)
-        try:
-            # use attribute on the camera instance consistently
-            self.camera.framerate = 5
-            self.camera.iso = 50
-        except Exception:
-            # be tolerant if attributes are missing on some stacks
-            pass
-
-        # set to MAX_RESOLUTION if available, otherwise leave default
-        try:
-            if hasattr(self.camera, 'MAX_RESOLUTION'):
-                self.camera.resolution = self.camera.MAX_RESOLUTION
-        except Exception:
-            pass
-
-        try:
-            self.camera.rotation = 90
-        except Exception:
-            pass
-
-        try:
-            self.camera.image_denoise = False
-        except Exception:
-            # some camera stacks may not support this attribute
-            pass
-
-        try:
-            # meter_mode may be named differently; protect against missing attr
-            self.camera.meter_mode = 'spot'
-        except Exception:
-            pass
-
-    def start_stream(self, output):
-        # use a tuple for resolution where supported
-        try:
-            self.camera.resolution = (2592, 1944)
-        except Exception:
-            pass
-        self.camera.start_recording(output, format='mjpeg', resize='1024x768')
-
-    def stop_stream(self):
-        self.camera.stop_recording()
-        try:
-            if hasattr(self.camera, 'MAX_RESOLUTION'):
-                self.camera.resolution = self.camera.MAX_RESOLUTION
-        except Exception:
-            pass
-
-    @property
-    def zoom(self):
-        return getattr(self.camera, 'zoom', None)
-
-    @zoom.setter
-    def zoom(self, value):
-        # expect a single value (tuple) per property setter protocol
-        try:
-            self.camera.zoom = value
-        except Exception:
-            raise
-
-    def auto_exposure(self, value):
-        if value:
-            self.camera.shutter_speed = 0
-            self.camera.exposure_mode = "auto"
-            self.camera.iso = 0
-        else:
-            self.camera.exposure_mode = "off"
-
-    def capture(self, obj, format='png'):
-        self.camera.capture(obj, format=format)
-
-    @property
-    def shutter_speed(self):
-        return self.camera.shutter_speed
-
-    @property
-    def iso(self):
-        return self.camera.iso
-
-    @iso.setter
-    def iso(self, value):
-        self.camera.iso = value
-
-    def close(self):
-        try:
-            self.camera.close()
-        except Exception:
-            pass
-
+from spiro.config import Config
 
 class NewCamera:
     def __init__(self):
@@ -104,9 +9,11 @@ class NewCamera:
         self.type = 'libcamera'
         self.streaming = False
         self.stream_output = None
+#	self.preview_mode = None
 
-        self.still_config = self.camera.create_still_configuration(main={"size": (4608, 3456)}, lores={"size": (320, 240)})
-        self.video_config = self.camera.create_video_configuration(main={"size": (1024, 768)})
+        self.still_config = self.camera.create_still_configuration(main={"size": (4656, 3496)}, lores={"size": (320, 240)}, raw = None)
+        self.video_config = self.camera.create_video_configuration(main={"size": (1640,1232)}) # original 1024,768
+
         try:
             self.camera.configure(self.video_config)
         except Exception:
@@ -144,6 +51,30 @@ class NewCamera:
             self.camera.start_recording(MJPEGEncoder(), FileOutput(output))
         except Exception:
             debug('Failed to start stream', exc_info=True)
+
+
+#    def start_stream(self, output):
+#        log('Starting stream.')
+#        self.streaming = True
+#        self.stream_output = output
+#        self.camera.switch_mode(self.video_config)
+
+#        def stream_loop():
+#            while self.streaming:
+#                frame = self.camera.capture_array()
+#                frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+#                ret, buffer = cv2.imencode('.jpg', frame)
+#                if ret:
+#                    with output.condition:
+#                        output.frame = buffer.tobytes()
+#                        output.condition.notify_all()
+#                time.sleep(0.03)  # ~30 FPS
+
+#        t = Thread(target=stream_loop, daemon=True)
+#        t.start()
+
+
+
 
     def stop_stream(self):
         # intentionally a no-op for libcamera in this design
@@ -237,7 +168,10 @@ class NewCamera:
     @property
     def resolution(self):
         # best-effort: return still resolution if available
-        return (4608, 3456)
+        try: 
+            return self.camera.sensor_resolution
+        except:
+            return (4608, 3456)
 
     @resolution.setter
     def resolution(self, res):
@@ -267,18 +201,9 @@ class NewCamera:
             debug('Failed to set focus', exc_info=True)
 
 
-try:
-    from picamera import PiCamera
-    try:
-        cam
-    except NameError:
-        cam = OldCamera()
-except Exception:
-    from picamera2 import Picamera2
-    from picamera2.outputs import FileOutput
-    from picamera2.encoders import MJPEGEncoder
-    from libcamera import controls
-    try:
-        cam
-    except NameError:
-        cam = NewCamera()
+from picamera2 import Picamera2
+from picamera2.outputs import FileOutput
+from picamera2.encoders import MJPEGEncoder
+from libcamera import controls
+
+cam = NewCamera()

@@ -41,6 +41,25 @@ class Rotator(Thread):
             lock.release()
 
 
+#class StreamingOutput(io.BufferedIOBase):
+#    def __init__(self):
+#        self.frame = None
+#        self.buffer = io.BytesIO()
+#        self.condition = Condition()
+
+#    def write(self, buf):
+#        if buf.startswith(b'\xff\xd8'):
+            # New frame, copy the existing buffer's content and notify all
+#            # clients it's available
+#            self.buffer.truncate()
+#            with self.condition:
+#                self.frame = self.buffer.getvalue()
+#                self.condition.notify_all()
+ #           self.buffer.seek(0)
+#        return self.buffer.write(buf)
+import io
+from threading import Condition
+
 class StreamingOutput(io.BufferedIOBase):
     def __init__(self):
         self.frame = None
@@ -49,8 +68,6 @@ class StreamingOutput(io.BufferedIOBase):
 
     def write(self, buf):
         if buf.startswith(b'\xff\xd8'):
-            # New frame, copy the existing buffer's content and notify all
-            # clients it's available
             self.buffer.truncate()
             with self.condition:
                 self.frame = self.buffer.getvalue()
@@ -59,17 +76,16 @@ class StreamingOutput(io.BufferedIOBase):
         return self.buffer.write(buf)
 
 
-# class StillOutput(object):
-#     def __init__(self):
-#         self.frame = None
-#         self.buffer = io.BytesIO()
-
-#     def write(self, buf):
-#         if buf.startswith(b'\xff\xd8'):
-#             self.buffer.truncate()
-#             self.frame = self.buffer.getvalue()
-#             self.buffer.seek(0)
-#         return self.buffer.write(buf)
+#class StillOutput(object):
+#    def __init__(self):
+#        self.frame = None
+#        self.buffer = io.BytesIO()
+#    def write(self, buf):
+#        if buf.startswith(b'\xff\xd8'):
+#            self.buffer.truncate()
+#            self.frame = self.buffer.getvalue()
+#            self.buffer.seek(0)
+#        return self.buffer.write(buf)
 
 
 class ZoomObject(object):
@@ -78,20 +94,39 @@ class ZoomObject(object):
         self.x = 0.5
         self.y = 0.5
     
-    def set(self, x=None, y=None, roi=None):
-        '''convenience function for setting zoom/pan'''
+    def set(self, x=None, y=None, roi=None, persist=True):
+        '''convenience function for setting zoom/pan
+
+        persist: if True (default), save the new zoom/pan to persistent config;
+                 if False, apply only for the current session (e.g., temporary live reset)
+        '''
         if x is not None: self.x = x
         if y is not None: self.y = y
         if roi is not None: self.roi = roi
-        self.apply()
+        self.apply(persist=persist)
 
-    def apply(self):
+    def apply(self, persist=True):
         '''checks and applies zoom/pan values on camera object'''
+        # constrain roi and pan to valid ranges
         self.roi = max(min(self.roi, 1.0), 0.2)
         limits = (self.roi / 2.0, 1 - self.roi / 2.0)
         self.x = max(min(self.x, limits[1]), limits[0])
         self.y = max(min(self.y, limits[1]), limits[0])
         camera.zoom = (self.y - self.roi/2.0, self.x - self.roi/2.0, self.roi, self.roi)
+
+        # log current values
+        try:
+            log(f"Zoom set: x={self.x:.4f}, y={self.y:.4f}, roi={self.roi:.4f}, persisted={persist}")
+        except Exception:
+            pass
+
+        # persist configuration if requested
+        try:
+            if persist:
+                cfg.set('zoom', {'x': self.x, 'y': self.y, 'roi': self.roi})
+        except Exception:
+            # avoid crashing if cfg isn't available for some reason
+            debug('Warning: Unable to persist zoom settings to config.')
 
 
 def public_route(decorated_function):
@@ -137,12 +172,13 @@ def index():
         return redirect(url_for('experiment'))
     if restarting:
         return render_template('restarting.html', refresh='60; url=/', message="Rebooting system...")
-    return render_template('index.html', live=livestream, focus=cfg.get('focus'), led=hw.led, name=cfg.get('name'))
+    # pass saved zoom settings to template so UI reflects persisted state
+    return render_template('index.html', live=livestream, focus=cfg.get('focus'), led=hw.led, name=cfg.get('name'), zoom=cfg.get('zoom'))
 
 
 @app.route('/empty')
 def empty():
-    return render_template('unavailable.html', 409)
+    return render_template('unavailable.html',code = 409),409
 
 
 @public_route
@@ -200,17 +236,27 @@ def newpass():
 @not_while_running
 @app.route('/zoom/<int:value>')
 def zoom(value):
-    zoomer.set(roi=float(value / 100))
+    roi_val = float(value / 100)
+    zoomer.set(roi=roi_val)
+    try:
+        log(f"Zoom request: roi={roi_val:.4f} -> zoom now x={zoomer.x:.4f}, y={zoomer.y:.4f}, roi={zoomer.roi:.4f}")
+    except Exception:
+        pass
     return redirect(url_for('index'))
 
 
 @not_while_running
 @app.route('/pan/<dir>/<value>')
 def pan(dir, value):
+    delta = float(value)
     if dir == 'x':
-        zoomer.set(x = zoomer.x + float(value))
+        zoomer.set(y = zoomer.y + delta)
     elif dir == 'y':
-        zoomer.set(y = zoomer.y + float(value))
+        zoomer.set(x = zoomer.x + delta)
+    try:
+        log(f"Pan request: dir={dir}, delta={delta:.4f} -> zoom now x={zoomer.x:.4f}, y={zoomer.y:.4f}, roi={zoomer.roi:.4f}")
+    except Exception:
+        pass
     return redirect(url_for('index'))
 
 
@@ -218,7 +264,8 @@ def pan(dir, value):
 @app.route('/live/<value>')
 def switch_live(value):
     if setLive(value):
-        zoomer.set(0.5, 0.5, 1)
+        # reset zoom for viewing but do NOT persist this temporary change
+        zoomer.set(0.5, 0.5, 1, persist=False)
     if value == 'on':
         # camera.shutter_speed = 0
         # camera.exposure_mode = "auto"
@@ -284,7 +331,7 @@ def liveGen():
         else:
             # failed to acquire an image; return nothing instead of waiting
             yield b''
-            
+
 
 @not_while_running
 @app.route('/stream.mjpg')
@@ -385,7 +432,11 @@ def experiment():
                 if request.form.get('directory'): experimenter.dir = os.path.expanduser(os.path.join('~', request.form['directory'].replace('/', '-')))
                 else: experimenter.dir = os.path.expanduser('~')
                 setLive('off')
-                zoomer.set(roi=1.0)
+#                zoomer.set(roi=1.0)
+                current_zoom_tuple = ( zoomer.y - zoomer.roi/2.0, zoomer.x - zoomer.roi/2.0, zoomer.roi, zoomer.roi)
+#                current_focus = cfg.get("focus")
+#                experimenter.custom_settings = {'initial_zoom': current_zoom_tuple, 'initial_focus':current_focus}
+                experimenter.custom_settings = {'initial_zoom': current_zoom_tuple}
                 log("Starting new experiment.")
                 experimenter.next_status = 'run'
                 experimenter.status_change.set()
@@ -701,6 +752,7 @@ def set_hotspot(value):
 
 
 liveoutput = StreamingOutput()
+#liveoutput = StillOutput()
 nightstill = io.BytesIO()
 daystill = io.BytesIO()
 zoomer = ZoomObject()
@@ -731,6 +783,49 @@ def start(cam, myhw):
         if cfg.get('rotated_camera'):
             camera.rotation = 90
         setLive('on')
+
+        # restore persisted zoom/pan after stream starts (retry to ensure camera accepts it)
+        saved_zoom = cfg.get('zoom')
+        if saved_zoom:
+            try:
+                # normalize to (x, y, roi)
+                if isinstance(saved_zoom, dict):
+                    tx = saved_zoom.get('x', 0.5); ty = saved_zoom.get('y', 0.5); troi = saved_zoom.get('roi', 1)
+                elif isinstance(saved_zoom, (list, tuple)) and len(saved_zoom) == 4:
+                    top, left, h, w = saved_zoom
+                    troi = h
+                    tx = left + troi/2.0
+                    ty = top + troi/2.0
+                else:
+                    tx = ty = 0.5; troi = 1
+
+                for attempt in range(1, 6):
+                    zoomer.set(x=tx, y=ty, roi=troi, persist=False)
+                    time.sleep(1)
+                    try:
+                        cz = getattr(camera, 'zoom', None)
+                        if cz and abs(cz[2] - troi) < 0.01:
+                            log(f"Zoom applied (attempt {attempt}).")
+                            break
+                    except Exception:
+                        pass
+                else:
+                    log("Failed to apply saved zoom after retries.")
+            except Exception as e:
+                debug(f"Failed to restore saved zoom: {e}")
+
+        # restore persisted focus (retry while camera finishes initializing)
+        saved_focus = cfg.get('focus')
+        if saved_focus is not None:
+            log(f"Restoring saved focus: {saved_focus}")
+            for attempt in range(1, 6):
+                hw.focusCam(saved_focus)
+                time.sleep(1)
+                if getattr(camera, 'type', None) != 'libcamera' or getattr(camera, 'lens_limits', None):
+                    log(f"Focus applied (attempt {attempt}).")
+                    break
+            else:
+                log("Failed to apply saved focus after retries.")
         #app.run(host="0.0.0.0", port=8080, debug=False)
         # use a tcp timeout of 20 seconds to improve hanging behavior in live view
         serve(app, listen="*:8080", threads=8, channel_timeout=20)

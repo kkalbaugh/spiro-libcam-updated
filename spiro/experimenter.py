@@ -68,9 +68,10 @@ class Experimenter(threading.Thread):
         else:
             # XXX: clean this up
             self.cam.shutter_speed = 1000000 // self.cfg.get('dayshutter')
+            time.sleep(1.0)
             output = self.cam.camera.capture_array('lores')
             debug("Daytime estimation mean value: " + str(output.mean()))
-        return output.mean() > 10
+        return output.mean() > 60
 
 
     def setWB(self):
@@ -82,7 +83,7 @@ class Experimenter(threading.Thread):
         self.cam.awb_gains = g
 
 
-    def takePicture(self, name, plate_no):
+    def takePicture(self, name, plate_no, output = None):
         filename = ""
         stream = BytesIO()
         prev_daytime = self.daytime
@@ -97,7 +98,7 @@ class Experimenter(threading.Thread):
         else:
             # turn on led
             self.hw.LEDControl(True)
-            time.sleep(0.5)
+            time.sleep(1.0)
             self.cam.shutter_speed = 1000000 // self.cfg.get('nightshutter')
             self.cam.iso = self.cfg.get('nightiso')
             filename = os.path.join(self.dir, name + "-night.png")
@@ -135,6 +136,15 @@ class Experimenter(threading.Thread):
             raw_res = tuple(self.cam.resolution)
         stream.seek(0)
         im = Image.frombytes('RGB', raw_res, stream.read()).crop(box=(0,0)+self.cam.resolution)
+
+        # if configured, rotate saved stills clockwise 90 degrees (do not affect camera config)
+        try:
+            if self.cfg.get('rotated_camera'):
+                im = im.transpose(Image.ROTATE_270)  # clockwise 90°
+                debug('Rotated still image 90° clockwise before saving.')
+        except Exception as e:
+            debug(f'Failed to rotate still image: {e}')
+
         im.save(filename)
 
         # make thumbnail previews for experiment overview page
@@ -177,6 +187,25 @@ class Experimenter(threading.Thread):
             debug("Starting experiment.")
             self.cam.still_mode()
             self.running = True
+########################
+            if hasattr(self, 'custom_settings'):
+#                if 'initial_focus' in self.custom_settings:
+#                    try:
+#                        focus_val = self.custom_settings['initial_focus']
+#                        self.cam.focus(0)
+#                        time.sleep(0.5)
+#                        self.cam.focus(focus_val)
+#                        self.cam.focus(focus_val)
+#                    except Exception as e: 
+#                        debug(f"Failed to restore focus: {e}")
+                if 'initial_zoom' in self.custom_settings:
+                    try:
+                        zoom_val = self.custom_settings['initial_zoom']
+                        self.cam.zoom = zoom_val
+                        debug(f"Restored zoom/pan to: {zoom_val}")
+                    except Exception as e: 
+                        debug(f"Failed to restore zoom: {e}")
+#############################
             self.status = "Initiating"
             self.starttime = time.time()
             self.endtime = time.time() + 60 * 60 * 24 * self.duration
@@ -217,7 +246,7 @@ class Experimenter(threading.Thread):
                         self.hw.halfStep(100, 0.03)
 
                     # wait for the cube to stabilize
-                    time.sleep(0.5)
+                    time.sleep(1.5)
 
                     now = time.strftime("%Y%m%d-%H%M%S", time.localtime())
                     name = os.path.join("plate" + str(i + 1), "plate" + str(i + 1) + "-" + now)
